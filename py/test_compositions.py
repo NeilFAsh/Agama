@@ -68,6 +68,19 @@ for i in range(3):
 ok &= numpy.allclose(Ds, D, rtol=1e-15)
 ok &= numpy.allclose(Ps, P, rtol=1e-15)
 
+# verify that the Python constructors pass a cartesian rotationAxis through to C++
+base_pot = agama.Potential(type='Ferrers', scaleRadius=2, axisRatioY=0.8, axisRatioZ=0.6)
+base_den = agama.Density(type='Ferrers', scaleRadius=2, axisRatioY=0.8, axisRatioZ=0.6)
+rotated_pot = agama.Potential(potential=base_pot, rotation=0.7, rotationAxis=[1,0,0])
+rotated_den = agama.Density(density=base_den, rotation=0.7, rotationAxis=numpy.array([1.,0.,0.]))
+test_points = numpy.array([[0.8,-0.3,1.1], [0.4,0.7,-0.2]])
+angle = 0.7
+inverse_points = test_points.copy()
+inverse_points[:,1] = test_points[:,1]*numpy.cos(angle) + test_points[:,2]*numpy.sin(angle)
+inverse_points[:,2] = test_points[:,2]*numpy.cos(angle) - test_points[:,1]*numpy.sin(angle)
+ok &= numpy.allclose(rotated_pot.potential(test_points), base_pot.potential(inverse_points))
+ok &= numpy.allclose(rotated_den.density(test_points), base_den.density(inverse_points))
+
 if ok:
     print("\033[1;32mALL TESTS PASSED\033[0m")
 else:

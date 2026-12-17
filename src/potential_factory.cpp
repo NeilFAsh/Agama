@@ -98,20 +98,22 @@ struct ModifierParams {
     const units::ExternalUnits& converter; ///< an instance of unit converter
     std::string center;      ///< coordinates of the center offset or the name of a file with these offsets
     std::string orientation; ///< orientation of the principal axes specified by Euler angles
-    std::string rotation;    ///< name of a file with time-dependent rotation about the z axis, or a single value
+    std::string rotation;    ///< name of a file with time-dependent rotation angle, or a single value
+    std::string rotationAxis; ///< cartesian unit vector specifying the rotation axis
     std::string scale;       ///< name of a file with time-dependent amplitude and length scale modulation, or 2 values
 
     ModifierParams(const units::ExternalUnits& _converter) : converter(_converter) {}
 
     // helper functions for comparing the values of modifier params
     bool operator == (const ModifierParams& x) const
-    { return center==x.center && orientation==x.orientation && rotation==x.rotation && scale==x.scale; }
-
+    { return center==x.center && orientation==x.orientation && rotation==x.rotation &&
+        rotationAxis==x.rotationAxis && scale==x.scale; }
     bool operator != (const ModifierParams& x) const
     { return !(*this==x); }
 
     bool empty() const
-    { return center.empty() && orientation.empty() && rotation.empty() && scale.empty(); }
+    { return center.empty() && orientation.empty() && rotation.empty() &&
+        rotationAxis.empty() && scale.empty(); }
 };
 
 /// a compendium of parameters for all possible density or potential models
@@ -458,6 +460,7 @@ AllParam parseParam(const utils::KeyValueMap& kvmap, const units::ExternalUnits&
     param.center     = popString(kvmap, keys, "center");
     param.orientation= popString(kvmap, keys, "orientation");
     param.rotation   = popString(kvmap, keys, "rotation");
+    param.rotationAxis = popString(kvmap, keys, "rotationAxis");
     param.scale      = popString(kvmap, keys, "scale");
 
     // ensure that no unused (i.e. unknown) parameters remain in the input list
@@ -1223,11 +1226,25 @@ void applyModifiers(
             /*units*/ param.converter.timeUnit, 1 /*dimensionless*/, /*output*/ scale);
         obj.reset(new Scaled<BaseDensityOrPotential>(obj, scale[0], scale[1]));
     }
+    if(!param.rotationAxis.empty() && param.rotation.empty())
+        throw std::invalid_argument("'rotationAxis' may only be used together with 'rotation'");
     if(!param.rotation.empty()) {
         math::CubicSpline rotation;
         readTimeDependentArray<1>(param.rotation,
             /*units*/ param.converter.timeUnit, 1 /*dimensionless*/, /*output*/ &rotation);
-        obj.reset(new Rotating<BaseDensityOrPotential>(obj, rotation));
+        coord::PosCar axis(0,0,1);
+        if(!param.rotationAxis.empty()) {
+            std::vector<std::string> fields = utils::splitString(
+                isPairOfBrackets(param.rotationAxis[0],
+                    param.rotationAxis[param.rotationAxis.size()-1]) ?
+                param.rotationAxis.substr(1, param.rotationAxis.size()-2) :
+                param.rotationAxis, ",; \t");
+            if(fields.size()!=3)
+                throw std::invalid_argument("'rotationAxis' must specify three cartesian components");
+            axis = coord::PosCar(utils::toDouble(fields[0]),
+                utils::toDouble(fields[1]), utils::toDouble(fields[2]));
+        }
+        obj.reset(new Rotating<BaseDensityOrPotential>(obj, rotation, axis));
     }
     if(!param.orientation.empty()) {
         // string should contain three Euler angles

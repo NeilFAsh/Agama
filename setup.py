@@ -11,6 +11,8 @@ the former approach is more verbose (this could be amended by providing -q flag 
 but is deprecated starting from Python 3.10; the latter one (with pip) might fail on older systems.
 Note that when installing via pip, it may fail to find the prerequisite packages (numpy,setuptools,wheel);
 the solution is to disable build isolation (add a command-line argument --no-build-isolation)
+When setup is run non-interactively, it automatically answers yes to setup questions;
+use --yes to request this behavior explicitly in an interactive session.
 
 The setup script recognizes some environment variables:
 CXX  will set the compiler;
@@ -107,13 +109,12 @@ def ask(q):
             sys.stdout.write(result)  # and duplicate the entered text to stdout, for posterity
         except:
             result=''  # no reply => will produce an error
+        if not result:
+            result='y'
+            say('y (non-interactive default)\n')
     result = result.rstrip()
     if not result:
-        raise ValueError('No valid response (y/n) was provided.\n'
-        'If you see this message and did not have a chance to enter the response at all (e.g. when using pip or '
-        'other non-interactive installation procedure), try running the setup.py script with the --yes flag to provide '
-        'automatic affirmative responses to all questions. If installing via pip, this flag can be passed as '
-        '--config-settings --build-option=--yes, or in older versions, as --install-option=--yes')
+        raise ValueError('No valid response (y/n) was provided')
     return distutils.util.strtobool(result)   # this may still fail if the result is not boolean
 
 # get the list of all files in the given directories (including those in nested directories)
@@ -816,10 +817,20 @@ PyInit_agamatest(void) {
 # Custom build step that manually creates the makefile and then calls 'make' to create the shared library
 class MyBuildExt(CmdBuildExt):
     def run(self):
-        # check if Makefile.local is already present
-        if not os.path.isfile('Makefile.local') or \
-            not ask('Makefile.local already exists, should we use it (Y) or generate a new one (N)? '):
-                createMakefile()
+        # Reuse an existing configuration only if it targets this Python interpreter.
+        makefile = 'Makefile.local'
+        python_include = '-I"%s"' % sysconfig.get_python_inc()
+        reuse_makefile = os.path.isfile(makefile)
+        if reuse_makefile:
+            with open(makefile) as f:
+                reuse_makefile = python_include in f.read()
+        if not reuse_makefile:
+            if os.path.isfile(makefile):
+                say('Makefile.local targets a different Python installation; regenerating it.\n')
+            createMakefile()
+        elif sys.stdin.isatty() and not ask(
+            'Makefile.local already exists, should we use it (Y) or generate a new one (N)? '):
+            createMakefile()
         # run custom build step (make)
         say('\n    ==== Compiling the C++ library ====\n\n')
         if MSVC:

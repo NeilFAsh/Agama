@@ -347,13 +347,13 @@ private:
 };
 
 
-/** Modifier of any density profile adding a rotation about the Z axis
+/** Modifier of any density profile adding a rotation about a cartesian axis
     by an angle that varies smoothly with time (or is constant) */
 template<> class Rotating<BaseDensity>: public BaseDensity, public BaseComposite<BaseDensity> {
 public:
     /// initialize from the given potential and a time-dependent rotation angle given by a spline
-    Rotating(const PtrDensity& _dens, const math::CubicSpline& _angle) :
-        dens(_dens), angle(_angle) {}
+    Rotating(const PtrDensity& _dens, const math::CubicSpline& _angle,
+        const coord::PosCar& _axis=coord::PosCar(0,0,1));
 
     virtual double totalMass() const { return dens->totalMass(); }
     virtual double enclosedMass(const double radius) const { return dens->enclosedMass(radius); }
@@ -370,11 +370,12 @@ private:
     /// time-dependent rotation angle
     const math::CubicSpline angle;
 
+    /// normalized cartesian rotation axis
+    const coord::PosCar axis;
+
     virtual double densityCar(const coord::PosCar &pos, double time) const;
-    virtual double densityCyl(const coord::PosCyl &pos, double time) const
-    { return dens->density(coord::PosCyl(pos.R, pos.z, pos.phi - angle(time)), time); }
-    virtual double densitySph(const coord::PosSph &pos, double time) const
-    { return dens->density(coord::PosSph(pos.r, pos.theta, pos.phi - angle(time)), time); }
+    virtual double densityCyl(const coord::PosCyl &pos, double time) const;
+    virtual double densitySph(const coord::PosSph &pos, double time) const;
 
     virtual void evalManyDensityCar(const size_t npoints, const coord::PosCar pos[],
         /*output*/ double values[], /*input*/ double time=0) const;
@@ -384,13 +385,13 @@ private:
         /*output*/ double values[], /*input*/ double time=0) const;
 };
 
-/** Modifier of any potential profile adding a rotation about the Z axis
+/** Modifier of any potential profile adding a rotation about a cartesian axis
     by an angle that varies smoothly with time (or is constant) */
 template<> class Rotating<BasePotential>: public BasePotential, public BaseComposite<BasePotential> {
 public:
     /// initialize from the given potential and a time-dependent rotation angle given by a spline
-    Rotating(const PtrPotential& _pot, const math::CubicSpline& _angle) :
-        pot(_pot), angle(_angle) {}
+    Rotating(const PtrPotential& _pot, const math::CubicSpline& _angle,
+        const coord::PosCar& _axis=coord::PosCar(0,0,1));
 
     virtual double totalMass() const { return pot->totalMass(); }
     virtual double enclosedMass(const double radius) const { return pot->enclosedMass(radius); }
@@ -406,6 +407,9 @@ private:
     /// time-dependent rotation angle
     const math::CubicSpline angle;
 
+    /// normalized cartesian rotation axis
+    const coord::PosCar axis;
+
     virtual void evalCar(const coord::PosCar &pos,
         double* potential, coord::GradCar* deriv, coord::HessCar* deriv2, double time) const;
     virtual void evalCyl(const coord::PosCyl &pos,
@@ -414,10 +418,8 @@ private:
         double* potential, coord::GradSph* deriv, coord::HessSph* deriv2, double time) const;
 
     virtual double densityCar(const coord::PosCar &pos, double time) const;
-    virtual double densityCyl(const coord::PosCyl &pos, double time) const
-    { return pot->density(coord::PosCyl(pos.R, pos.z, pos.phi - angle(time)), time); }
-    virtual double densitySph(const coord::PosSph &pos, double time) const
-    { return pot->density(coord::PosSph(pos.r, pos.theta, pos.phi - angle(time)), time); }
+    virtual double densityCyl(const coord::PosCyl &pos, double time) const;
+    virtual double densitySph(const coord::PosSph &pos, double time) const;
 
     virtual void evalManyDensityCar(const size_t npoints, const coord::PosCar pos[],
         /*output*/ double values[], /*input*/ double time=0) const;

@@ -231,6 +231,57 @@ bool testTiltedRotating()
     return true;
 }
 
+// test rotation about a non-z cartesian axis through both the factory and evaluation kernels
+bool testArbitraryAxisRotating()
+{
+    utils::KeyValueMap potParams("type=Ferrers, scaleRadius=2, axisRatioY=0.8, axisRatioZ=0.6");
+    utils::KeyValueMap potParamsRotating = potParams;
+    potParamsRotating.set("rotation", "0.7");
+    potParamsRotating.set("rotationAxis", "1,0,0");
+    potential::PtrPotential potOrig =
+        potential::createPotential(potParams);
+    potential::PtrPotential potRotating =
+        potential::createPotential(potParamsRotating);
+
+    const double angle = 0.7, sa=sin(angle), ca=cos(angle);
+    const coord::PosCar pos(0.8, -0.3, 1.1);
+    const coord::PosCar inversePos(pos.x, pos.y*ca + pos.z*sa, pos.z*ca - pos.y*sa);
+
+    double valOrig, valRot, densityOrig, densityRot;
+    coord::GradCar gradOrig, gradRot;
+    coord::HessCar hessOrig, hessRot;
+    potOrig->eval(inversePos, &valOrig, &gradOrig, &hessOrig);
+    potRotating->eval(pos, &valRot, &gradRot, &hessRot);
+    densityOrig = potOrig->density(inversePos);
+    densityRot = potRotating->density(pos);
+
+    coord::GradCar gradExpected;
+    gradExpected.dx=gradOrig.dx;
+    gradExpected.dy=gradOrig.dy*ca-gradOrig.dz*sa;
+    gradExpected.dz=gradOrig.dz*ca+gradOrig.dy*sa;
+    const double h00=hessOrig.dx2, h11=hessOrig.dy2, h22=hessOrig.dz2;
+    const double h01=hessOrig.dxdy, h02=hessOrig.dxdz, h12=hessOrig.dydz;
+    coord::HessCar hessExpected;
+    hessExpected.dx2=h00;
+    hessExpected.dy2=h11*ca*ca+h22*sa*sa-2*h12*sa*ca;
+    hessExpected.dz2=h22*ca*ca+h11*sa*sa+2*h12*sa*ca;
+    hessExpected.dxdy=h01*ca-h02*sa;
+    hessExpected.dxdz=h02*ca+h01*sa;
+    hessExpected.dydz=(h11-h22)*sa*ca+h12*(ca*ca-sa*sa);
+
+    double dif = fabs(valOrig-valRot) + fabs(densityOrig-densityRot) +
+        fabs(gradExpected.dx-gradRot.dx) + fabs(gradExpected.dy-gradRot.dy) +
+        fabs(gradExpected.dz-gradRot.dz) +
+        fabs(hessExpected.dx2-hessRot.dx2) + fabs(hessExpected.dy2-hessRot.dy2) +
+        fabs(hessExpected.dz2-hessRot.dz2) + fabs(hessExpected.dxdy-hessRot.dxdy) +
+        fabs(hessExpected.dxdz-hessRot.dxdz) + fabs(hessExpected.dydz-hessRot.dydz);
+    if(dif > 1e-14) {
+        std::cout << "arbitrary-axis rotating potential inconsistent\033[1;31m **\033[0m\n";
+        return false;
+    }
+    return true;
+}
+
 const double totalTime = 100.0, timeStep = 0.005 * totalTime;
 const double Omega = -0.1;  // rotation frequency (arbitrary)
 
@@ -366,6 +417,7 @@ template<typename CoordT> bool test(
 int main()
 {
     bool allok = testTiltedRotating();
+    allok &= testArbitraryAxisRotating();
 
     const double v0 = 1.0;  // amplitude of the circular velocity for the logarithmic potential
     utils::KeyValueMap potParams("type=Logarithmic, scaleRadius=0, axisRatioY=0.8, axisRatioZ=0.6");

@@ -1,6 +1,7 @@
 #include "potential_composite.h"
 #include "math_core.h"
 #include <stdexcept>
+#include <cmath>
 #ifndef _MSC_VER
 #include <alloca.h>
 #else
@@ -18,6 +19,67 @@
     NAME = static_cast<TYPE*>(alloca(NPOINTS * sizeof(TYPE)));
 
 namespace potential{
+
+namespace{
+
+coord::PosCar normalizeAxis(const coord::PosCar& axis)
+{
+    const double norm = sqrt(pow_2(axis.x) + pow_2(axis.y) + pow_2(axis.z));
+    if(!(norm > 0) || !isFinite(norm))
+        throw std::invalid_argument("Rotation axis must be a finite non-zero cartesian vector");
+    return coord::PosCar(axis.x/norm, axis.y/norm, axis.z/norm);
+}
+
+coord::PosCar rotateVector(const coord::PosCar& pos, const coord::PosCar& axis,
+    double sine, double cosine)
+{
+    const double dot = axis.x*pos.x + axis.y*pos.y + axis.z*pos.z;
+    const double crossx = axis.y*pos.z - axis.z*pos.y;
+    const double crossy = axis.z*pos.x - axis.x*pos.z;
+    const double crossz = axis.x*pos.y - axis.y*pos.x;
+    const double oneMinusCosine = 1-cosine;
+    return coord::PosCar(
+        pos.x*cosine + crossx*sine + axis.x*dot*oneMinusCosine,
+        pos.y*cosine + crossy*sine + axis.y*dot*oneMinusCosine,
+        pos.z*cosine + crossz*sine + axis.z*dot*oneMinusCosine);
+}
+
+void activeRotationMatrix(const coord::PosCar& axis, double sine, double cosine,
+    double matrix[3][3])
+{
+    matrix[0][0] = cosine + axis.x*axis.x*(1-cosine);
+    matrix[0][1] = axis.x*axis.y*(1-cosine) - axis.z*sine;
+    matrix[0][2] = axis.x*axis.z*(1-cosine) + axis.y*sine;
+    matrix[1][0] = axis.y*axis.x*(1-cosine) + axis.z*sine;
+    matrix[1][1] = cosine + axis.y*axis.y*(1-cosine);
+    matrix[1][2] = axis.y*axis.z*(1-cosine) - axis.x*sine;
+    matrix[2][0] = axis.z*axis.x*(1-cosine) - axis.y*sine;
+    matrix[2][1] = axis.z*axis.y*(1-cosine) + axis.x*sine;
+    matrix[2][2] = cosine + axis.z*axis.z*(1-cosine);
+}
+
+void rotateCarHessian(const coord::HessCar& src, const double matrix[3][3],
+    coord::HessCar& dest)
+{
+    const double srcmat[3][3] = {
+        {src.dx2, src.dxdy, src.dxdz},
+        {src.dxdy, src.dy2, src.dydz},
+        {src.dxdz, src.dydz, src.dz2}};
+    double result[3][3] = {};
+    for(int i=0; i<3; i++)
+        for(int j=0; j<3; j++)
+            for(int k=0; k<3; k++)
+                for(int l=0; l<3; l++)
+                    result[i][j] += matrix[i][k]*srcmat[k][l]*matrix[j][l];
+    dest.dx2 = result[0][0];
+    dest.dy2 = result[1][1];
+    dest.dz2 = result[2][2];
+    dest.dxdy = result[0][1];
+    dest.dxdz = result[0][2];
+    dest.dydz = result[1][2];
+}
+
+} // internal namespace
 
 namespace {
 /// identifiers of preferred coordinate system for potential components
@@ -566,11 +628,20 @@ coord::SymmetryType Tilted<BasePotential>::symmetry() const {
 }
 
 
+Rotating<BaseDensity>::Rotating(const PtrDensity& _dens, const math::CubicSpline& _angle,
+    const coord::PosCar& _axis) :
+    dens(_dens), angle(_angle), axis(normalizeAxis(_axis)) {}
+
+Rotating<BasePotential>::Rotating(const PtrPotential& _pot, const math::CubicSpline& _angle,
+    const coord::PosCar& _axis) :
+    pot(_pot), angle(_angle), axis(normalizeAxis(_axis)) {}
+
+
 double Rotating<BaseDensity>::densityCar(const coord::PosCar &pos, double time) const
 {
     double sa, ca;
     math::sincos(angle(time), sa, ca);
-    return dens->density(coord::PosCar(pos.x * ca + pos.y * sa, pos.y * ca - pos.x * sa, pos.z), time);
+    return dens->density(rotateVector(pos, axis, -sa, ca), time);
 }
 
 void Rotating<BaseDensity>::evalManyDensityCar(const size_t npoints, const coord::PosCar pos[],
@@ -580,7 +651,7 @@ void Rotating<BaseDensity>::evalManyDensityCar(const size_t npoints, const coord
     double sa, ca;
     math::sincos(angle(time), sa, ca);
     for(size_t i=0; i<npoints; i++)
-        poscar[i] = coord::PosCar(pos[i].x * ca + pos[i].y * sa, pos[i].y * ca - pos[i].x * sa, pos[i].z);
+        poscar[i] = rotateVector(pos[i], axis, -sa, ca);
     dens->evalManyDensityCar(npoints, poscar, values, time);
 }
 
@@ -588,9 +659,10 @@ void Rotating<BaseDensity>::evalManyDensityCyl(const size_t npoints, const coord
     /*output*/ double values[], /*input*/ double time) const
 {
     ALLOC(npoints, coord::PosCyl, poscyl)
-    double ang = angle(time);
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
     for(size_t i=0; i<npoints; i++)
-        poscyl[i] = coord::PosCyl(pos[i].R, pos[i].z, pos[i].phi - ang);
+        poscyl[i] = coord::toPosCyl(rotateVector(coord::toPosCar(pos[i]), axis, -sa, ca));
     dens->evalManyDensityCyl(npoints, poscyl, values, time);
 }
 
@@ -598,17 +670,32 @@ void Rotating<BaseDensity>::evalManyDensitySph(const size_t npoints, const coord
     /*output*/ double values[], /*input*/ double time) const
 {
     ALLOC(npoints, coord::PosSph, possph)
-    double ang = angle(time);
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
     for(size_t i=0; i<npoints; i++)
-        possph[i] = coord::PosSph(pos[i].r, pos[i].theta, pos[i].phi - ang);
+        possph[i] = coord::toPosSph(rotateVector(coord::toPosCar(pos[i]), axis, -sa, ca));
     dens->evalManyDensitySph(npoints, possph, values, time);
+}
+
+double Rotating<BaseDensity>::densityCyl(const coord::PosCyl &pos, double time) const
+{
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
+    return dens->density(rotateVector(coord::toPosCar(pos), axis, -sa, ca), time);
+}
+
+double Rotating<BaseDensity>::densitySph(const coord::PosSph &pos, double time) const
+{
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
+    return dens->density(rotateVector(coord::toPosCar(pos), axis, -sa, ca), time);
 }
 
 double Rotating<BasePotential>::densityCar(const coord::PosCar &pos, double time) const
 {
     double sa, ca;
     math::sincos(angle(time), sa, ca);
-    return pot->density(coord::PosCar(pos.x * ca + pos.y * sa, pos.y * ca - pos.x * sa, pos.z), time);
+    return pot->density(rotateVector(pos, axis, -sa, ca), time);
 }
 
 void Rotating<BasePotential>::evalManyDensityCar(const size_t npoints, const coord::PosCar pos[],
@@ -618,7 +705,7 @@ void Rotating<BasePotential>::evalManyDensityCar(const size_t npoints, const coo
     double sa, ca;
     math::sincos(angle(time), sa, ca);
     for(size_t i=0; i<npoints; i++)
-        poscar[i] = coord::PosCar(pos[i].x * ca + pos[i].y * sa, pos[i].y * ca - pos[i].x * sa, pos[i].z);
+        poscar[i] = rotateVector(pos[i], axis, -sa, ca);
     pot->evalManyDensityCar(npoints, poscar, values, time);
 }
 
@@ -626,9 +713,10 @@ void Rotating<BasePotential>::evalManyDensityCyl(const size_t npoints, const coo
     /*output*/ double values[], /*input*/ double time) const
 {
     ALLOC(npoints, coord::PosCyl, poscyl)
-    double ang = angle(time);
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
     for(size_t i=0; i<npoints; i++)
-        poscyl[i] = coord::PosCyl(pos[i].R, pos[i].z, pos[i].phi - ang);
+        poscyl[i] = coord::toPosCyl(rotateVector(coord::toPosCar(pos[i]), axis, -sa, ca));
     pot->evalManyDensityCyl(npoints, poscyl, values, time);
 }
 
@@ -636,10 +724,25 @@ void Rotating<BasePotential>::evalManyDensitySph(const size_t npoints, const coo
     /*output*/ double values[], /*input*/ double time) const
 {
     ALLOC(npoints, coord::PosSph, possph)
-    double ang = angle(time);
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
     for(size_t i=0; i<npoints; i++)
-        possph[i] = coord::PosSph(pos[i].r, pos[i].theta, pos[i].phi - ang);
+        possph[i] = coord::toPosSph(rotateVector(coord::toPosCar(pos[i]), axis, -sa, ca));
     pot->evalManyDensitySph(npoints, possph, values, time);
+}
+
+double Rotating<BasePotential>::densityCyl(const coord::PosCyl &pos, double time) const
+{
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
+    return pot->density(rotateVector(coord::toPosCar(pos), axis, -sa, ca), time);
+}
+
+double Rotating<BasePotential>::densitySph(const coord::PosSph &pos, double time) const
+{
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
+    return pot->density(rotateVector(coord::toPosCar(pos), axis, -sa, ca), time);
 }
 
 void Rotating<BasePotential>::evalCar(const coord::PosCar &pos,
@@ -649,33 +752,94 @@ void Rotating<BasePotential>::evalCar(const coord::PosCar &pos,
     coord::GradCar derivrot;
     coord::HessCar deriv2rot;
     math::sincos(angle(time), sa, ca);
-    pot->eval(coord::PosCar(pos.x * ca + pos.y * sa, pos.y * ca - pos.x * sa, pos.z),
+    pot->eval(rotateVector(pos, axis, -sa, ca),
         potential, deriv ? &derivrot : NULL, deriv2 ? &deriv2rot : NULL, time);
     if(deriv) {
-        deriv->dx = derivrot.dx * ca - derivrot.dy * sa;
-        deriv->dy = derivrot.dy * ca + derivrot.dx * sa;
-        deriv->dz = derivrot.dz;
+        const coord::PosCar result = rotateVector(
+            coord::PosCar(derivrot.dx, derivrot.dy, derivrot.dz), axis, sa, ca);
+        deriv->dx = result.x;
+        deriv->dy = result.y;
+        deriv->dz = result.z;
     }
     if(deriv2) {
-        deriv2->dx2 = ca*ca * deriv2rot.dx2 + sa*sa * deriv2rot.dy2 - 2*ca*sa * deriv2rot.dxdy;
-        deriv2->dy2 = sa*sa * deriv2rot.dx2 + ca*ca * deriv2rot.dy2 + 2*ca*sa * deriv2rot.dxdy;
-        deriv2->dxdy= ca*sa * (deriv2rot.dx2 - deriv2rot.dy2) + (ca*ca-sa*sa) * deriv2rot.dxdy;
-        deriv2->dxdz= ca * deriv2rot.dxdz - sa * deriv2rot.dydz;
-        deriv2->dydz= ca * deriv2rot.dydz + sa * deriv2rot.dxdz;
-        deriv2->dz2 = deriv2rot.dz2;
+        double matrix[3][3];
+        activeRotationMatrix(axis, sa, ca, matrix);
+        rotateCarHessian(deriv2rot, matrix, *deriv2);
     }
 }
 
 void Rotating<BasePotential>::evalCyl(const coord::PosCyl &pos,
     double* potential, coord::GradCyl* deriv, coord::HessCyl* deriv2, double time) const
 {
-    pot->eval(coord::PosCyl(pos.R, pos.z, pos.phi - angle(time)), potential, deriv, deriv2, time);
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
+    const coord::PosCar carPos = coord::toPosCar(pos);
+    coord::GradCar carGrad;
+    coord::HessCar carHess;
+    pot->eval(rotateVector(carPos, axis, -sa, ca), potential,
+        deriv || deriv2 ? &carGrad : NULL, deriv2 ? &carHess : NULL, time);
+    if(deriv || deriv2) {
+        coord::PosDerivT<coord::Cyl, coord::Car> derivNeeded;
+        coord::PosDeriv2T<coord::Cyl, coord::Car> deriv2Needed;
+        coord::toPosDeriv<coord::Cyl, coord::Car>(
+            pos, &derivNeeded, deriv2 ? &deriv2Needed : NULL);
+        coord::GradCar rotatedGrad;
+        if(deriv || deriv2) {
+            const coord::PosCar result = rotateVector(
+                coord::PosCar(carGrad.dx, carGrad.dy, carGrad.dz), axis, sa, ca);
+            rotatedGrad.dx = result.x;
+            rotatedGrad.dy = result.y;
+            rotatedGrad.dz = result.z;
+        }
+        coord::HessCar rotatedHess;
+        if(deriv2) {
+            double matrix[3][3];
+            activeRotationMatrix(axis, sa, ca, matrix);
+            rotateCarHessian(carHess, matrix, rotatedHess);
+        }
+        if(deriv)
+            *deriv = coord::toGrad<coord::Car, coord::Cyl>(rotatedGrad, derivNeeded);
+        if(deriv2)
+            *deriv2 = coord::toHess<coord::Car, coord::Cyl>(
+                rotatedGrad, rotatedHess, derivNeeded, deriv2Needed);
+    }
 }
 
 void Rotating<BasePotential>::evalSph(const coord::PosSph &pos,
     double* potential, coord::GradSph* deriv, coord::HessSph* deriv2, double time) const
 {
-    pot->eval(coord::PosSph(pos.r, pos.theta, pos.phi - angle(time)), potential, deriv, deriv2, time);
+    double sa, ca;
+    math::sincos(angle(time), sa, ca);
+    const coord::PosCar carPos = coord::toPosCar(pos);
+    coord::GradCar carGrad;
+    coord::HessCar carHess;
+    pot->eval(rotateVector(carPos, axis, -sa, ca), potential,
+        deriv || deriv2 ? &carGrad : NULL, deriv2 ? &carHess : NULL, time);
+    if(deriv || deriv2) {
+        coord::PosDerivT<coord::Sph, coord::Car> derivNeeded;
+        coord::PosDeriv2T<coord::Sph, coord::Car> deriv2Needed;
+        coord::toPosDeriv<coord::Sph, coord::Car>(
+            pos, &derivNeeded, deriv2 ? &deriv2Needed : NULL);
+        coord::GradCar rotatedGrad;
+        if(deriv || deriv2) {
+            const coord::PosCar result = rotateVector(
+                coord::PosCar(carGrad.dx, carGrad.dy, carGrad.dz), axis, sa, ca);
+            rotatedGrad.dx = result.x;
+            rotatedGrad.dy = result.y;
+            rotatedGrad.dz = result.z;
+        }
+        coord::HessCar rotatedHess;
+        if(deriv2) {
+            double matrix[3][3];
+            activeRotationMatrix(axis, sa, ca, matrix);
+            rotateCarHessian(carHess, matrix, rotatedHess);
+        }
+        if(deriv)
+            *deriv = coord::toGrad<coord::Car, coord::Sph>(rotatedGrad, derivNeeded);
+        if(deriv2)
+            *deriv2 = coord::toHess<coord::Car, coord::Sph>(
+                rotatedGrad, rotatedHess, derivNeeded, deriv2Needed);
+    }
 }
 
 coord::SymmetryType Rotating<BaseDensity>::symmetry() const {

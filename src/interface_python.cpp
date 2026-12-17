@@ -1656,8 +1656,10 @@ PyObject* allocateOutput(npy_intp numPoints, double* buffer[3]=NULL, int C=0)
     "(t,x,y,z, and optionally vx,vy,vz) provided directly or as a file name.\n" \
     "  orientation=...  orientation of the principal axes of the model w.r.t. " \
     "the external coordinate system, specified as a triplet of Euler angles.\n" \
-    "  rotation=...  angle of rotation of the model about its z axis, " \
+    "  rotation=...  angle of rotation of the model about its rotationAxis, " \
     "can be a single number or an array / file with a time-dependent angle.\n" \
+    "  rotationAxis=...  cartesian vector specifying the rotation axis (default: [0,0,1]); " \
+    "may only be provided together with rotation.\n" \
     "  scale=...  modification of mass and size scales of the model, " \
     "given either as two numbers or an array / file with time-dependent scaling factors.\n"
 
@@ -1685,7 +1687,8 @@ static const char* docstringDensity =
     "unnamed arguments to the constructor:  densum = Density(den1, den2, den3)\n\n"
     "An instance of Potential class may be used in all contexts when a Density object is required.\n"
     "One may create a modified version of an existing Density object, by passing it as a `density` "
-    "argument together with one or more modifier parameters (center, orientation, rotation and scale).\n"
+    "argument together with one or more modifier parameters "
+    "(center, orientation, rotation, rotationAxis and scale).\n"
     "One may also construct a Density wrapper around a user-defined Python function that takes "
     "an array of Nx3 points in cartesian coordinates and returns the density values at these N points. "
     "Such a function can be provided as a single positional argument or as a `density` argument, "
@@ -2619,7 +2622,7 @@ static const char* docstringPotential =
     "`file=` may be omitted (i.e., may provide only the filename as an unnamed string argument).\n"
     "One may create a modified version of an existing Potential object, by passing it as "
     "a `potential` argument together with one or more modifier parameters "
-    "(center, orientation, rotation and scale); in this case, `type` should be empty.\n"
+    "(center, orientation, rotation, rotationAxis and scale); in this case, `type` should be empty.\n"
     "Examples:\n\n"
     ">>> pot_halo = Potential(type='Dehnen', mass=1e12, gamma=1, scaleRadius=100, p=0.8, q=0.6)\n"
     ">>> pot_disk = Potential(type='MiyamotoNagai', mass=5e10, scaleRadius=5, scaleHeight=0.5)\n"
